@@ -29,6 +29,7 @@ class Action:
     versions: dict[str, FileInfo] = field(default_factory=dict)
     blocked: list[str] = field(default_factory=list)  # targets whose game is too old for this file
     blocked_note: str = ""
+    warning: str = ""  # copied anyway, but the target's game may be older than the file
 
 
 def plan(scans: dict[str, dict[str, FileInfo]], base: dict[str, dict[str, str]], latest: dict[str, str],
@@ -121,16 +122,26 @@ def location_releases(scans: dict[str, dict[str, FileInfo]], overrides: dict[str
     return out
 
 
-def gate_versions(actions: list[Action], releases: dict[str, int]) -> None:
-    """Don't hand a save to a location whose game is older than the one that wrote it:
-    Terraria refuses to load it there (e.g. a PC save on a mobile version that lags behind)."""
+def gate_versions(actions: list[Action], releases: dict[str, int], strict: bool = False) -> None:
+    """Saves going to a location whose own files come from an older game release.
+
+    The release a game *writes* is not always the newest it can *read*: mobile Terraria
+    1.4.6.2.1 writes release 319 yet loads PC saves of release 329. So by default such copies
+    go ahead with a warning (the target's old copy is in the backup); with strict=True they are
+    held back instead."""
     for a in actions:
         if a.kind not in ("copy", "restore"):
             continue
         rel = a.versions[a.source].release if a.versions.get(a.source) else None
         if not rel:
             continue
-        a.blocked = [t for t in a.targets if releases.get(t) and rel > releases[t]]
+        older = [t for t in a.targets if releases.get(t) and rel > releases[t]]
+        if older and not strict:
+            a.warning = (f"saved by game release {rel}; {', '.join(older)} saves as "
+                         f"{', '.join(str(releases[t]) for t in older)}. Check it loads there; "
+                         f"the old copy is in the backup")
+            continue
+        a.blocked = older
         if a.blocked:
             a.targets = [t for t in a.targets if t not in a.blocked]
             a.blocked_note = (f"{a.source}'s copy is game release {rel}; "

@@ -194,6 +194,29 @@ def ready_devices() -> dict[str, str]:
     return out
 
 
+def mdns_reconnect(serial: str = "") -> list[str]:
+    """Connect to phones advertising wireless debugging on the local network (they must have been
+    paired once with `adb pair`). The service name is adb-<serial>-<suffix>, so a known phone
+    is matched by serial. Returns the addresses connected to."""
+    try:
+        out = subprocess.run([adb_exe(), "mdns", "services"], capture_output=True, text=True,
+                             timeout=15).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    connected = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 3 or not parts[1].startswith("_adb-tls-connect"):
+            continue
+        name, addr = parts[0], parts[-1]
+        if serial and f"-{serial}-" not in f"{name}-":
+            continue
+        r = subprocess.run([adb_exe(), "connect", addr], capture_output=True, text=True, timeout=15)
+        if r.stdout.startswith(("connected", "already connected")):
+            connected.append(addr)
+    return connected
+
+
 class AdbLocation(Location):
     kind = "adb"
 
@@ -210,22 +233,33 @@ class AdbLocation(Location):
     def _serial(self) -> str:
         if self._resolved:
             return self._resolved
+        def match(ready):
+            if self.serial in ready:
+                return ready[self.serial]
+            if self.serial and self.serial in ready.values():
+                return self.serial
+            if not self.serial and len(ready) == 1:
+                return next(iter(ready.values()))
+            return None
+
         ready = ready_devices()
-        if self.serial in ready:
-            self._resolved = ready[self.serial]
-        elif self.serial in ready.values():
-            self._resolved = self.serial
-        elif len(ready) == 1:
-            # a different phone, or the serial was never set: accept the only device there is
-            self._resolved = next(iter(ready.values()))
-        elif not ready:
+        self._resolved = match(ready)
+        if not self._resolved and mdns_reconnect(self.serial):
+            # wireless debugging changes port whenever the phone sleeps; find it again via mDNS
+            ready = ready_devices()
+            self._resolved = match(ready)
+        if self._resolved:
+            return self._resolved
+        if not ready:
             bad = ", ".join(f"{s} ({st})" for s, st in adb_devices())
             raise RuntimeError("no Android device ready over adb" + (f": {bad}" if bad else "") +
-                               ". Check USB/wireless debugging and accept the prompt on the phone.")
-        else:
-            raise RuntimeError(f"several devices connected ({', '.join(ready)}); "
-                               f"set the serial for '{self.name}' in the config")
-        return self._resolved
+                               ". Check USB/wireless debugging is on (and the phone is awake on the "
+                               "same Wi-Fi) and accept any prompt on the phone.")
+        if self.serial:
+            raise RuntimeError(f"phone {self.serial} is not connected (connected: {', '.join(ready)}). "
+                               f"Connect it, or clear the serial for '{self.name}' in the config.")
+        raise RuntimeError(f"several devices connected ({', '.join(ready)}); "
+                           f"set the serial for '{self.name}' in the config")
 
     def _adb(self, *args, check=True, timeout=300) -> subprocess.CompletedProcess:
         cmd = [adb_exe(), "-s", self._serial(), *args]

@@ -5,7 +5,8 @@ import glob
 import os
 import platform
 
-from .locations import ANDROID_PACKAGES, AdbLocation, adb_devices, key_for, ready_devices, sh_quote
+from .locations import (ANDROID_PACKAGES, AdbLocation, adb_devices, key_for, mdns_reconnect,
+                        ready_devices, sh_quote)
 
 STEAM_APP_ID = "105600"
 
@@ -97,6 +98,8 @@ def discover_android() -> tuple[list[dict], list[str]]:
     """Returns (locations, problems)."""
     found, problems = [], []
     try:
+        if not ready_devices():
+            mdns_reconnect()
         devs = adb_devices()
     except Exception as e:  # noqa: BLE001
         return [], [str(e)]

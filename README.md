@@ -34,9 +34,10 @@ Apply these changes? Existing files are backed up first. [y/N]
   changed on one device is copied everywhere; a save changed on two devices is a conflict
   and is left alone until you choose. It compares file contents, not clocks, so a phone with
   the wrong time can't win by accident.
-- **Version safety.** Mobile Terraria usually runs behind PC Terraria, and the game can't open
-  saves from a newer release. terrasync reads the release number inside each player and world
-  file, and holds back saves the other device couldn't load.
+- **Version checks.** terrasync reads the game release stored inside each player and world file
+  (decrypting the player header), shows what each device runs, and warns when a save goes to
+  a device whose own saves come from an older release. Add `--strict-versions` to hold such saves
+  back instead.
 - **Backups.** Every file it overwrites or deletes is copied to `~/.terrasync/backups/` first
   (the last 20 syncs are kept). Every copy is checksum-verified and written under a temporary
   name before replacing the original.
@@ -68,9 +69,10 @@ python -m terrasync --help
 1. **Developer options**: Settings → About phone → tap *Build number* 7 times.
 2. **USB**: turn on *USB debugging*, plug in, accept the prompt on the phone.
 3. **Wi-Fi** (Android 11+): turn on *Wireless debugging*. First time only: tap *Pair device with
-   pairing code* and run `adb pair IP:PORT` with the address and code it shows. After that, each
-   session: `terrasync connect IP:PORT` with the address on the main Wireless debugging screen
-   (it's a different port from the pairing one).
+   pairing code* and run `adb pair IP:PORT` with the address and code it shows. After that,
+   terrasync finds the phone on your Wi-Fi by itself, even though its port changes every time it
+   sleeps. If your network blocks that discovery, use `terrasync connect IP:PORT` with the
+   address on the main Wireless debugging screen (not the pairing one).
 4. Open Terraria on the phone once so its save folder exists, then close it.
 
 ## Use
@@ -89,6 +91,7 @@ Close Terraria on both devices before syncing. Other options:
 | `terrasync sync --newest` | Resolve conflicts by keeping the most recently modified copy |
 | `terrasync sync --only documents,android` | Sync only these locations |
 | `terrasync sync --propagate-deletes` | A save deleted on one device is deleted everywhere (backed up first) |
+| `terrasync sync --strict-versions` | Don't send saves to a device whose own saves come from an older game release |
 | `terrasync list` | Show configured locations |
 | `terrasync connect IP:PORT` | Connect to a phone over wireless debugging |
 
@@ -131,10 +134,11 @@ Terraria's character or world list to make it a local save.
 
 ## FAQ
 
-**Can I take my PC character to my phone?** Only if the phone's Terraria is at least the
-version that last saved it. `terrasync status` shows each device's release, e.g. `documents 329,
-android 319`. Saves from the newer game are marked `blocked` and sync once the phone catches up.
-Phone → PC always works.
+**Can I take my PC character to my phone?** Usually yes. Mobile Terraria writes an older release
+number than PC Terraria (mobile 1.4.6.2.1 saves as release 319, PC as 329), but it still
+loaded the PC's 329 players and worlds in testing. terrasync shows a warning for these copies;
+open the save on the phone once to check, and if it doesn't load, the phone's previous copy is
+in `~/.terrasync/backups/`. Phone → PC always works.
 
 **Does it need root?** No. adb can read the game's folder in `Android/data` (tested on Android
 17, Samsung Galaxy S25 Ultra).

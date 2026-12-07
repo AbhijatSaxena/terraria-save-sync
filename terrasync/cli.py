@@ -112,6 +112,8 @@ def show_plan(actions, in_sync, skipped, releases=None) -> None:
             print(f"  {a.kind:<8} {a.key}  {a.source} -> {', '.join(a.targets)}{note}")
             if a.blocked:
                 print(f"           not to {', '.join(a.blocked)}: {a.blocked_note}")
+            if a.warning:
+                print(f"           ! {a.warning}")
         elif a.kind == "blocked":
             print(f"  blocked  {a.key}  {a.source} -/-> {', '.join(a.blocked)}  ({a.blocked_note})")
         elif a.kind == "delete":
@@ -126,8 +128,8 @@ def show_plan(actions, in_sync, skipped, releases=None) -> None:
     n_do = sum(a.kind not in ("conflict", "blocked") for a in actions)
     print(f"\n{n_do} change(s), {n_conf} conflict(s), {len(in_sync)} file(s) already in sync.")
     if n_block:
-        print(f"{n_block} file(s) were not sent to a location whose game is older than the one that "
-              f"saved them, because it could not load them. They sync once that game is updated.")
+        print(f"{n_block} file(s) were held back (--strict-versions) from a device whose saves come "
+              f"from an older game release. Drop the flag to copy them anyway (backed up first).")
     if n_conf:
         print("Conflicts are left alone. Re-run with --prefer <location> to keep that location's copy, "
               "or --newest to keep the most recently modified copy.")
@@ -149,7 +151,7 @@ def cmd_status(args, apply=False) -> int:
     actions, in_sync = plan(scans, state, latest, args.prefer, args.newest, args.propagate_deletes)
     overrides = {c["name"]: c["release"] for c in cfg["locations"] if c.get("release")}
     releases = location_releases(scans, overrides)
-    gate_versions(actions, releases)
+    gate_versions(actions, releases, args.strict_versions)
     show_plan(actions, in_sync, skipped, releases)
 
     todo = [a for a in actions if a.kind not in ("conflict", "blocked")]
@@ -215,6 +217,8 @@ def main(argv=None) -> int:
         p.add_argument("--propagate-deletes", action="store_true",
                        help="a save deleted on one location is deleted everywhere (backed up first)")
         p.add_argument("--force", action="store_true", help="sync even if Terraria is running")
+        p.add_argument("--strict-versions", action="store_true",
+                       help="don't send a save to a device whose own saves come from an older game release")
         if name == "sync":
             p.add_argument("-y", "--yes", action="store_true", help="don't ask for confirmation")
             p.add_argument("--keep-backups", type=int, default=20, help="backup runs to keep (default 20)")

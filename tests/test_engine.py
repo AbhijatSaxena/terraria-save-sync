@@ -90,7 +90,7 @@ class SyncTest(unittest.TestCase):
     def test_newest_resolves_conflict(self):
         for r in (self.a, self.c):
             write(r, "worlds/W.wld", b"x")
-        self.sync("--only", "steam,phone")
+        self.sync("--only", "steam,phone", "--strict-versions")
         write(self.a, "worlds/W.wld", b"pc", mtime=1_700_000_100)
         write(self.c, "worlds/W.wld", b"phone", mtime=1_700_000_200)
         self.sync("--only", "steam,phone", "--newest")
@@ -131,21 +131,29 @@ class SyncTest(unittest.TestCase):
         self.sync("--prefer", "phone")
         self.assertEqual(read(self.a, "players/X.plr"), b"phone-progress-on-old-copy")
 
-    def test_newer_game_release_is_not_sent_to_older_game(self):
+    def test_newer_game_release_is_copied_with_a_warning_by_default(self):
         import struct
         wld = lambda rel, body: struct.pack("<i", rel) + b"\0" * 12 + body  # noqa: E731
         write(self.a, "worlds/PC.wld", wld(329, b"pc"))
         write(self.c, "Worlds/Phone.wld", wld(319, b"phone"))
         self.sync("--only", "steam,phone")
+        self.assertEqual(read(self.c, "Worlds/PC.wld"), wld(329, b"pc"))
+
+    def test_strict_versions_holds_newer_saves_back(self):
+        import struct
+        wld = lambda rel, body: struct.pack("<i", rel) + b"\0" * 12 + body  # noqa: E731
+        write(self.a, "worlds/PC.wld", wld(329, b"pc"))
+        write(self.c, "Worlds/Phone.wld", wld(319, b"phone"))
+        self.sync("--only", "steam,phone", "--strict-versions")
         self.assertIsNotNone(read(self.a, "worlds/Phone.wld"))   # older -> newer game: fine
         self.assertIsNone(read(self.c, "Worlds/PC.wld"))          # newer -> older game: held back
         # the PC re-saves the phone's world with its newer release: the phone keeps its copy
         write(self.a, "worlds/Phone.wld", wld(329, b"phone+pc"))
-        self.sync("--only", "steam,phone")
+        self.sync("--only", "steam,phone", "--strict-versions")
         self.assertEqual(read(self.c, "Worlds/Phone.wld"), wld(319, b"phone"))
         # and if the phone then plays its old copy, that's a conflict, not a silent overwrite
         write(self.c, "Worlds/Phone.wld", wld(319, b"phone2"))
-        self.sync("--only", "steam,phone")
+        self.sync("--only", "steam,phone", "--strict-versions")
         self.assertEqual(read(self.a, "worlds/Phone.wld"), wld(329, b"phone+pc"))
 
     def test_release_headers(self):
