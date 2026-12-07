@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "terraria-save-sync"
+dynamic = ["version"]
+description = "Sync Terraria players and worlds between PC and Android (adb), with conflict detection and version checks."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["terraria", "save", "sync", "android", "adb", "backup", "cross-platform"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Topic :: Games/Entertainment",
+    "Topic :: Utilities",
+]
+
+[project.urls]
+Homepage = "https://github.com/AbhijatSaxena/terraria-save-sync"
+Issues = "https://github.com/AbhijatSaxena/terraria-save-sync/issues"
+
+[project.scripts]
+terrasync = "terrasync.cli:main"
+
+[tool.setuptools]
+packages = ["terrasync"]
+
+[tool.setuptools.dynamic]
+version = { attr = "terrasync.__version__" }
