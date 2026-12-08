@@ -1,11 +1,16 @@
 # terraria-save-sync
 
+[![tests](https://github.com/AbhijatSaxena/terraria-save-sync/actions/workflows/tests.yml/badge.svg)](https://github.com/AbhijatSaxena/terraria-save-sync/actions/workflows/tests.yml)
+
 **Play the same Terraria character and world on your phone and your PC.**
 
-`terrasync` copies your players and worlds between Terraria on Android and Terraria on
-Windows, macOS or Linux, over a USB cable or Wi-Fi. It notices when the same save was played on
-both devices instead of silently overwriting one, it won't hand a save to a game version too
-old to open it, and it backs up every file before touching it.
+`terrasync` is a small command-line tool that copies your players and worlds between Terraria
+on Android and Terraria on Windows, over a USB cable or Wi-Fi. It notices when the same save
+was played on both devices instead of silently overwriting one, checks which game version
+wrote each save, and backs up every file before touching it.
+
+> **Platforms:** Windows + Android are supported and tested. macOS and Linux support is
+> pending: the code has paths for them, but they are untested. Issues and reports welcome.
 
 ```
 $ terrasync sync
@@ -44,13 +49,18 @@ Apply these changes? Existing files are backed up first. [y/N]
 - **Won't sync mid-game.** It refuses to run while Terraria is open on the PC or the phone.
 - **Syncs the right files.** Players (`.plr`), player map files (`.map`) and worlds (`.wld`);
   not the game's own `.bak` files, settings or resource packs.
-- **No dependencies.** Plain Python 3.9+ standard library plus `adb`. No root needed on the phone.
+- **No dependencies.** Plain Python standard library plus `adb`. No root needed on the phone.
 
 ## Install
 
-You need **Python 3.9+** and **adb** (Android
-[platform-tools](https://developer.android.com/tools/releases/platform-tools); on macOS
-`brew install android-platform-tools`, on Debian/Ubuntu `sudo apt install adb`).
+On Windows you need:
+
+- **Python 3.9 or newer** from [python.org](https://www.python.org/downloads/windows/) (tick
+  *Add python.exe to PATH* in the installer). Tested on 3.14.
+- **adb**: download Google's
+  [platform-tools for Windows](https://developer.android.com/tools/releases/platform-tools),
+  unzip it (e.g. to `C:\platform-tools`) and add that folder to your PATH, or set the
+  `TERRASYNC_ADB` environment variable to the full path of `adb.exe`.
 
 ```
 pipx install git+https://github.com/AbhijatSaxena/terraria-save-sync
@@ -69,7 +79,7 @@ python -m terrasync --help
 1. **Developer options**: Settings → About phone → tap *Build number* 7 times.
 2. **USB**: turn on *USB debugging*, plug in, accept the prompt on the phone.
 3. **Wi-Fi** (Android 11+): turn on *Wireless debugging*. First time only: tap *Pair device with
-   pairing code* and run `adb pair IP:PORT` with the address and code it shows. After that,
+   pairing code* and run `terrasync pair IP:PORT CODE` with the address and code it shows. After that,
    terrasync finds the phone on your Wi-Fi by itself, even though its port changes every time it
    sleeps. If your network blocks that discovery, use `terrasync connect IP:PORT` with the
    address on the main Wireless debugging screen (not the pairing one).
@@ -92,12 +102,28 @@ Close Terraria on both devices before syncing. Other options:
 | `terrasync sync --only documents,android` | Sync only these locations |
 | `terrasync sync --propagate-deletes` | A save deleted on one device is deleted everywhere (backed up first) |
 | `terrasync sync --strict-versions` | Don't send saves to a device whose own saves come from an older game release |
+| `terrasync backups` | List backups of overwritten saves |
+| `terrasync restore latest --file Hero` | Put a backed-up save back (see below) |
 | `terrasync list` | Show configured locations |
-| `terrasync connect IP:PORT` | Connect to a phone over wireless debugging |
+| `terrasync pair IP:PORT CODE` | Pair with a phone for wireless debugging (first time only) |
+| `terrasync connect IP:PORT` | Connect to a paired phone by hand, if it isn't found automatically |
 
 Locations live in `~/.terrasync/config.json`. Rename them, switch one off with
 `"enabled": false`, or add your own (`"kind": "local"` with a `path`, or `"kind": "adb"` with a
 device `path`).
+
+## Getting an old save back
+
+Every file a sync overwrites is kept in `~/.terrasync/backups/<date-time>/<location>/`.
+
+```
+terrasync backups                                   # what's there
+terrasync restore 2026-12-08_04-50 --file Hero      # put Hero back where it was taken from
+terrasync restore latest --file Hero --from documents --to android   # PC's old copy onto the phone
+terrasync sync                                      # spread the restored save to your other devices
+```
+
+A restore backs up the file it replaces too, so it can be undone the same way.
 
 ## How conflicts work
 
@@ -124,13 +150,13 @@ Terraria's character or world list to make it a local save.
 
 ## Where saves live
 
-| Platform | Folder |
-|---|---|
-| Windows | `Documents\My Games\Terraria` (follows OneDrive folder redirection) |
-| macOS | `~/Library/Application Support/Terraria` |
-| Linux | `~/.local/share/Terraria` (Flatpak Steam: `~/.var/app/com.valvesoftware.Steam/.local/share/Terraria`) |
-| Android | `/sdcard/Android/data/com.and.games505.TerrariaPaid` |
-| Steam Cloud | `Steam/userdata/<id>/105600/remote` |
+| Platform | Folder | Status |
+|---|---|---|
+| Windows | `Documents\My Games\Terraria` (follows OneDrive folder redirection) | Supported |
+| Android | `/sdcard/Android/data/com.and.games505.TerrariaPaid` | Supported |
+| Steam Cloud | `Steam\userdata\<id>\105600\remote` | Detected, not synced (see above) |
+| macOS | `~/Library/Application Support/Terraria` | Pending |
+| Linux | `~/.local/share/Terraria` (Flatpak Steam: `~/.var/app/com.valvesoftware.Steam/.local/share/Terraria`) | Pending |
 
 ## FAQ
 
@@ -142,6 +168,9 @@ in `~/.terrasync/backups/`. Phone → PC always works.
 
 **Does it need root?** No. adb can read the game's folder in `Android/data` (tested on Android
 17, Samsung Galaxy S25 Ultra).
+
+**macOS / Linux?** Pending. The paths are in the code but untested, and the check for a running
+game doesn't yet recognise the Linux game process. Use them at your own risk for now.
 
 **iOS / consoles?** Not supported. They don't expose save files.
 

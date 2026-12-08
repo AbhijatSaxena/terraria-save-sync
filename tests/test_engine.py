@@ -22,7 +22,10 @@ def write(root, rel, data, mtime=None):
 
 def read(root, rel):
     p = os.path.join(root, *rel.split("/"))
-    return open(p, "rb").read() if os.path.exists(p) else None
+    if not os.path.exists(p):
+        return None
+    with open(p, "rb") as f:
+        return f.read()
 
 
 class SyncTest(unittest.TestCase):
@@ -85,7 +88,7 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(read(r, "worlds/W.wld"), b"pc")
         backups = os.path.join(self.home, "backups")
         found = [os.path.join(d, f) for d, _, fs in os.walk(backups) for f in fs]
-        self.assertTrue(any(open(p, "rb").read() == b"phone" for p in found))
+        self.assertTrue(any(read(os.path.dirname(p), os.path.basename(p)) == b"phone" for p in found))
 
     def test_newest_resolves_conflict(self):
         for r in (self.a, self.c):
@@ -165,6 +168,63 @@ class SyncTest(unittest.TestCase):
                          "00112233445566778899aabbccddeeff")
         self.assertIsNone(release_from_header("players/x.plr", b"short"))
         self.assertEqual(release_from_header("worlds/x.wld", struct.pack("<i", 279) + b"\0" * 12), 279)
+
+    def test_restore_puts_a_backup_back_and_the_next_sync_spreads_it(self):
+        for r in (self.a, self.b, self.c):
+            write(r, "players/X.plr", b"v1")
+        self.sync()
+        write(self.c, "players/X.plr", b"v2-oops")
+        self.sync()                               # v1 on steam and docs goes to the backups
+        self.assertEqual(read(self.b, "players/X.plr"), b"v2-oops")
+        rc = main(["--home", self.home, "restore", "latest", "--file", "X", "--from", "docs",
+                   "--to", "phone", "--yes", "--force"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(read(self.c, "players/X.plr"), b"v1")
+        self.sync()
+        for r in (self.a, self.b):
+            self.assertEqual(read(r, "players/X.plr"), b"v1")
+
+    def test_leftover_temp_files_are_removed(self):
+        write(self.b, "players/X.plr", b"v1")
+        write(self.b, "players/X.plr.terrasync-tmp", b"half")
+        self.sync()
+        self.assertIsNone(read(self.b, "players/X.plr.terrasync-tmp"))
+        self.assertEqual(read(self.c, "players/X.plr"), b"v1")
+
+    def test_unicode_names_with_redirected_output(self):
+        import subprocess
+        write(self.a, "worlds/Café ☃.wld", b"w")
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")   # what a redirected Windows console uses
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        p = subprocess.run([sys.executable, "-m", "terrasync", "--home", self.home, "sync", "-y", "--force"],
+                           cwd=root, env=env, capture_output=True)
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+        self.assertIn("Café ☃.wld", p.stdout.decode("utf-8"))
+        self.assertEqual(read(self.c, "Worlds/Café ☃.wld"), b"w")
+
+    def test_saves_only_in_a_switched_off_location_are_pointed_out(self):
+        import contextlib
+        import io
+        cfg_path = os.path.join(self.home, "config.json")
+        with open(cfg_path) as f:
+            cfg = json.load(f)
+        cfg["locations"][0]["enabled"] = False
+        with open(cfg_path, "w") as f:
+            json.dump(cfg, f)
+        write(self.a, "players/CloudOnly.plr", b"c")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--home", self.home, "status", "--force"])
+        self.assertIn("only in 'steam'", out.getvalue())
+        self.assertIn("CloudOnly", out.getvalue())
+
+    def test_no_arguments_shows_help(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main([]), 0)
+        self.assertIn("restore", out.getvalue())
 
     def test_status_changes_nothing(self):
         write(self.a, "players/X.plr", b"v1")

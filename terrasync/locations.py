@@ -11,11 +11,25 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 
 from .versions import HEADER_BYTES, release_from_header
 
 TOP_DIRS = ("players", "worlds")
+TMP_SUFFIX = ".terrasync-tmp"
+
+
+def retry_locked(fn, attempts: int = 8, delay: float = 0.5):
+    """Run fn, retrying while Windows reports the file as in use (OneDrive, antivirus and
+    Explorer previews hold save files open for a moment)."""
+    for i in range(attempts):
+        try:
+            return fn()
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(delay)
 
 
 @dataclass
@@ -93,21 +107,35 @@ class LocalLocation(Location):
 
     def scan(self):
         out: dict[str, FileInfo] = {}
+        for key, p in self._walk(clean=True):
+            st = os.stat(p)
+            with open(p, "rb") as f:
+                rel = release_from_header(key, f.read(HEADER_BYTES))
+            out[key] = FileInfo(md5_file(p), int(st.st_mtime), st.st_size, rel)
+        return out
+
+    def list_keys(self) -> list[str]:
+        """Save files present, without hashing them (cheap)."""
+        return [key for key, _ in self._walk(clean=False)]
+
+    def _walk(self, clean: bool):
         for dirpath, dirnames, filenames in os.walk(self.root):
             rel_dir = os.path.relpath(dirpath, self.root)
             depth = 0 if rel_dir == "." else rel_dir.count(os.sep) + 1
             if depth >= 2:
                 dirnames[:] = []
             for fn in filenames:
-                rel = fn if rel_dir == "." else os.path.join(rel_dir, fn)
-                key = key_for(rel)
+                p = os.path.join(dirpath, fn)
+                if fn.endswith(TMP_SUFFIX):
+                    if clean:  # left over from an interrupted sync
+                        try:
+                            os.remove(p)
+                        except OSError:
+                            pass
+                    continue
+                key = key_for(fn if rel_dir == "." else os.path.join(rel_dir, fn))
                 if key:
-                    p = os.path.join(dirpath, fn)
-                    st = os.stat(p)
-                    with open(p, "rb") as f:
-                        rel = release_from_header(key, f.read(HEADER_BYTES))
-                    out[key] = FileInfo(md5_file(p), int(st.st_mtime), st.st_size, rel)
-        return out
+                    yield key, p
 
     def fetch(self, key, dest):
         shutil.copy2(self.path_for(key), dest)
@@ -115,17 +143,17 @@ class LocalLocation(Location):
     def store(self, key, src, md5):
         target = self.path_for(key)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        tmp = target + ".terrasync-tmp"
+        tmp = target + TMP_SUFFIX
         shutil.copy2(src, tmp)
         if md5_file(tmp) != md5:
             os.remove(tmp)
             raise IOError(f"{self.name}: copy of {key} is corrupt")
-        os.replace(tmp, target)
+        retry_locked(lambda: os.replace(tmp, target))
 
     def delete(self, key):
         p = self.path_for(key)
         if os.path.exists(p):
-            os.remove(p)
+            retry_locked(lambda: os.remove(p))
 
     def game_running(self):
         return local_game_running()
@@ -298,8 +326,10 @@ class AdbLocation(Location):
 
     def scan(self):
         r = sh_quote(self.root)
+        # remove copies left half-pushed by an interrupted sync
+        self.shell(f"find {r} -maxdepth 3 -type f -name '*{TMP_SUFFIX}' -delete", check=False)
         find = (f"find {r} -maxdepth 3 -type f \\( -iname '*.plr' -o -iname '*.wld' -o -iname '*.map' \\)")
-        sums = self.shell(f"{find} -exec md5sum {{}} +", check=False)
+        sums =self.shell(f"{find} -exec md5sum {{}} +", check=False)
         # first bytes of each .plr/.wld (for the game release): a "=<path>" line, then od hex lines
         heads = self.shell(f"{find} ! -iname '*.map' -exec sh -c "
                            f"'for f; do echo \"=$f\"; head -c {HEADER_BYTES} \"$f\" | od -An -tx1; done' sh {{}} +",
@@ -340,7 +370,7 @@ class AdbLocation(Location):
 
     def store(self, key, src, md5):
         target = self.path_for(key)
-        tmp = target + ".terrasync-tmp"
+        tmp = target + TMP_SUFFIX
         self.shell(f"mkdir -p {sh_quote(target.rsplit('/', 1)[0])}")
         self._adb("push", src, tmp)
         got = self.shell(f"md5sum {sh_quote(tmp)}").split()[0:1]
